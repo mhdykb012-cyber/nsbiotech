@@ -1,50 +1,223 @@
 -- ============================================================
--- NSBIO Tech - Configuration Supabase (à exécuter UNE fois)
+-- NSBIO Tech v9 - Configuration d'UNE structure (a executer UNE fois par projet Supabase)
 -- Supabase > SQL Editor > New query > coller tout ce fichier > Run
+-- Chaque structure a son PROPRE projet Supabase : aucune donnee partagee entre structures.
+-- Le script est reexecutable sans risque (mise a jour d'une base existante).
 -- ============================================================
 
--- 1) PROFILS : un profil par compte, avec son rôle
---    resp = Responsable (tout)   op = Opérateur (ajoute des pesées)   aud = Auditeur (lecture seule)
+-- 1) PROFILS : resp = Responsable, op = Operateur, aud = Auditeur, admin = Administrateur NSBIO Tech
 create table if not exists public.profiles (
   id         uuid primary key references auth.users(id) on delete cascade,
   email      text,
   name       text,
-  role       text not null default 'aud' check (role in ('resp','op','aud')),
+  role       text not null default 'aud',
+  active     boolean not null default true,
   created_at timestamptz default now()
 );
+alter table public.profiles add column if not exists active boolean not null default true;
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('resp','op','aud','admin'));
 alter table public.profiles enable row level security;
 
--- Rôle de la personne connectée (security definer : évite la récursion des règles)
+-- Role de la personne connectee (NULL si compte desactive : plus aucun acces aux donnees)
 create or replace function public.my_role() returns text
 language sql stable security definer set search_path = public as $$
-  select role from public.profiles where id = auth.uid()
+  select role from public.profiles where id = auth.uid() and active
+$$;
+create or replace function public.is_mgr() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.my_role() in ('resp','admin'), false)
 $$;
 
-drop policy if exists "profil_lecture"  on public.profiles;
-drop policy if exists "profil_gestion"  on public.profiles;
+drop policy if exists "profil_lecture" on public.profiles;
+drop policy if exists "profil_gestion" on public.profiles;
 create policy "profil_lecture" on public.profiles for select to authenticated
-  using (id = auth.uid() or public.my_role() = 'resp');
+  using (id = auth.uid() or public.my_role() = 'admin' or (public.my_role() = 'resp' and role <> 'admin'));
 create policy "profil_gestion" on public.profiles for update to authenticated
-  using (public.my_role() = 'resp') with check (public.my_role() = 'resp');
+  using (public.my_role() = 'admin' or (public.my_role() = 'resp' and role <> 'admin' and id <> auth.uid()))
+  with check (public.my_role() = 'admin' or (public.my_role() = 'resp' and role <> 'admin'));
 
--- Création automatique du profil à chaque nouveau compte :
--- le TOUT PREMIER compte créé devient Responsable, les suivants Auditeur (le moins de droits).
+-- 2) INVITATIONS : on ne cree un compte qu'avec une adresse e-mail invitee + un code d'activation
+create table if not exists public.invites (
+  email      text primary key,
+  name       text,
+  role       text not null default 'aud' check (role in ('resp','op','aud','admin')),
+  code       text not null,
+  created_by uuid default auth.uid(),
+  created_at timestamptz default now()
+);
+alter table public.invites enable row level security;
+drop policy if exists "invites_gestion" on public.invites;
+create policy "invites_gestion" on public.invites for all to authenticated
+  using (public.is_mgr())
+  with check (public.my_role() = 'admin' or (public.my_role() = 'resp' and role <> 'admin'));
+
+-- Verification publique avant creation du compte (repond seulement oui/non)
+create or replace function public.invite_check(p_email text, p_code text) returns boolean
+language sql security definer set search_path = public as $$
+  select exists (select 1 from public.invites
+                 where email = lower(trim(p_email)) and upper(code) = upper(trim(p_code)))
+$$;
+revoke all on function public.invite_check(text, text) from public;
+grant execute on function public.invite_check(text, text) to anon, authenticated;
+
+-- Creation du profil a l'inscription : refusee sans invitation + code valides
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare inv public.invites;
 begin
+  select * into inv from public.invites where email = lower(new.email);
+  if not found or upper(inv.code) <> upper(coalesce(new.raw_user_meta_data->>'code','')) then
+    raise exception 'Inscription refusee : adresse non invitee ou code incorrect.';
+  end if;
   insert into public.profiles (id, email, name, role)
-  values (
-    new.id, new.email, split_part(new.email, '@', 1),
-    case when exists (select 1 from public.profiles where role = 'resp') then 'aud' else 'resp' end
-  );
+  values (new.id, new.email, coalesce(nullif(inv.name,''), split_part(new.email,'@',1)), inv.role);
+  delete from public.invites where email = inv.email;
   return new;
 end $$;
-
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created after insert on auth.users
   for each row execute function public.handle_new_user();
 
--- 2) DONNÉES : lots, pesées (w), dépenses (c), produits, matières, numérotation, abonnement
+-- 3) ABONNEMENT (pilote uniquement par l'administrateur NSBIO Tech)
+--    pending = decompte non lance | active = decompte en cours | suspended = decompte fige
+create table if not exists public.subscription (
+  id           int primary key default 1 check (id = 1),
+  status       text not null default 'pending' check (status in ('pending','active','suspended')),
+  plan         text,
+  start_at     timestamptz,
+  end_at       timestamptz,
+  suspended_at timestamptz,
+  left_iv      interval,
+  span_iv      interval,
+  updated_at   timestamptz default now()
+);
+insert into public.subscription (id) values (1) on conflict do nothing;
+alter table public.subscription enable row level security;
+drop policy if exists "sub_lecture" on public.subscription;
+create policy "sub_lecture" on public.subscription for select to authenticated using (public.my_role() is not null);
+-- aucune regle d'ecriture : seules les fonctions ci-dessous (reservees a l'admin) modifient la table
+
+create table if not exists public.sub_log (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  by uuid default auth.uid(),
+  action text, detail text
+);
+alter table public.sub_log enable row level security;
+drop policy if exists "sub_log_lecture" on public.sub_log;
+create policy "sub_log_lecture" on public.sub_log for select to authenticated using (public.my_role() = 'admin');
+
+create or replace function public.sub_ok() returns boolean
+language sql security definer set search_path = public as $$
+  select coalesce((select status = 'active' and end_at > now() from public.subscription where id = 1), false)
+$$;
+
+create or replace function public.sub_status() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r public.subscription; l numeric; sp numeric;
+begin
+  select * into r from public.subscription where id = 1;
+  if not found then return jsonb_build_object('status','pending','now',now()); end if;
+  if r.status = 'suspended' then
+    l := extract(epoch from r.left_iv) * 1000; sp := extract(epoch from r.span_iv) * 1000;
+  elsif r.status = 'active' then
+    l := extract(epoch from (r.end_at - now())) * 1000; sp := extract(epoch from (r.end_at - r.start_at)) * 1000;
+  end if;
+  return jsonb_build_object('status', r.status, 'plan', r.plan, 'start', r.start_at, 'end', r.end_at,
+    'left_ms', l, 'span_ms', sp, 'now', now(), 'ok', (r.status = 'active' and r.end_at > now()));
+end $$;
+revoke all on function public.sub_status() from public;
+grant execute on function public.sub_status() to authenticated;
+
+create or replace function public._sub_admin() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.my_role() is distinct from 'admin' then raise exception 'Reserve a l''administrateur NSBIO Tech.'; end if;
+end $$;
+revoke all on function public._sub_admin() from public;
+
+-- Lancer le decompte (nouvel abonnement) : demarre maintenant pour k mois
+create or replace function public.sub_start(k int, p text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._sub_admin();
+  if k < 1 or k > 60 then raise exception 'Duree invalide (1 a 60 mois).'; end if;
+  insert into public.subscription (id,status,plan,start_at,end_at)
+    values (1,'active',coalesce(p,k||' mois'),now(),now()+make_interval(months=>k))
+  on conflict (id) do update set status='active', plan=excluded.plan, start_at=excluded.start_at,
+    end_at=excluded.end_at, suspended_at=null, left_iv=null, span_iv=null, updated_at=now();
+  insert into public.sub_log(action,detail) values ('start', k||' mois');
+  return public.sub_status();
+end $$;
+
+-- Renouveler : ajoute k mois (a la fin en cours, ou a partir de maintenant si expire)
+create or replace function public.sub_renew(k int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r public.subscription;
+begin
+  perform public._sub_admin();
+  if k < 1 or k > 60 then raise exception 'Duree invalide (1 a 60 mois).'; end if;
+  select * into r from public.subscription where id = 1 for update;
+  if not found or r.status = 'pending' then return public.sub_start(k); end if;
+  if r.status = 'suspended' then
+    update public.subscription set left_iv = left_iv + make_interval(months=>k),
+      span_iv = left_iv + make_interval(months=>k), plan = k||' mois', updated_at = now() where id = 1;
+  else
+    update public.subscription set start_at = now(), end_at = greatest(end_at, now()) + make_interval(months=>k),
+      plan = k||' mois', updated_at = now() where id = 1;
+  end if;
+  insert into public.sub_log(action,detail) values ('renew', k||' mois');
+  return public.sub_status();
+end $$;
+
+-- Suspendre : lecture seule immediate, le decompte est fige
+create or replace function public.sub_suspend() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r public.subscription;
+begin
+  perform public._sub_admin();
+  select * into r from public.subscription where id = 1 for update;
+  if not found or r.status <> 'active' then raise exception 'Seul un abonnement en cours peut etre suspendu.'; end if;
+  update public.subscription set status='suspended', suspended_at=now(),
+    left_iv = greatest(end_at - now(), interval '0'), span_iv = end_at - start_at, updated_at=now() where id = 1;
+  insert into public.sub_log(action,detail) values ('suspend', null);
+  return public.sub_status();
+end $$;
+
+-- Reprendre : le decompte repart la ou il s'etait arrete
+create or replace function public.sub_resume() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r public.subscription;
+begin
+  perform public._sub_admin();
+  select * into r from public.subscription where id = 1 for update;
+  if not found or r.status <> 'suspended' then raise exception 'L''abonnement n''est pas suspendu.'; end if;
+  update public.subscription set status='active', end_at = now() + left_iv,
+    start_at = now() - (span_iv - left_iv), suspended_at=null, left_iv=null, span_iv=null, updated_at=now() where id = 1;
+  insert into public.sub_log(action,detail) values ('resume', null);
+  return public.sub_status();
+end $$;
+
+-- Definir une periode exacte (cas particulier)
+create or replace function public.sub_set(a timestamptz, b timestamptz) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._sub_admin();
+  if b <= a then raise exception 'La date de fin doit etre apres le debut.'; end if;
+  insert into public.subscription (id,status,plan,start_at,end_at) values (1,'active','Personnalise',a,b)
+  on conflict (id) do update set status='active', plan='Personnalise', start_at=a, end_at=b,
+    suspended_at=null, left_iv=null, span_iv=null, updated_at=now();
+  insert into public.sub_log(action,detail) values ('set', a::date||' -> '||b::date);
+  return public.sub_status();
+end $$;
+
+revoke all on function public.sub_start(int,text), public.sub_renew(int), public.sub_suspend(),
+  public.sub_resume(), public.sub_set(timestamptz,timestamptz) from public;
+grant execute on function public.sub_start(int,text), public.sub_renew(int), public.sub_suspend(),
+  public.sub_resume(), public.sub_set(timestamptz,timestamptz) to authenticated;
+
+-- 4) DONNEES : lots, pesees (w), depenses (c), produits, matieres, numerotation
 create table if not exists public.store (
   key        text primary key,
   data       jsonb not null default 'null'::jsonb,
@@ -52,45 +225,76 @@ create table if not exists public.store (
   updated_by uuid default auth.uid()
 );
 alter table public.store enable row level security;
-
 drop policy if exists "store_lecture"   on public.store;
 drop policy if exists "store_insertion" on public.store;
 drop policy if exists "store_maj"       on public.store;
-
--- Lecture : tout compte ayant un profil (Responsable, Opérateur, Auditeur)
 create policy "store_lecture" on public.store for select to authenticated
   using (public.my_role() is not null);
-
--- Écriture : le Responsable partout ; l'Opérateur uniquement sur les pesées ('w')
 create policy "store_insertion" on public.store for insert to authenticated
-  with check (public.my_role() = 'resp' or (public.my_role() = 'op' and key = 'w'));
+  with check (public.my_role() in ('resp','admin') or (public.my_role() = 'op' and key = 'w'));
 create policy "store_maj" on public.store for update to authenticated
-  using      (public.my_role() = 'resp' or (public.my_role() = 'op' and key = 'w'))
-  with check (public.my_role() = 'resp' or (public.my_role() = 'op' and key = 'w'));
--- Aucune règle de suppression : personne ne peut effacer les données depuis l'application.
+  using      (public.my_role() in ('resp','admin') or (public.my_role() = 'op' and key = 'w'))
+  with check (public.my_role() in ('resp','admin') or (public.my_role() = 'op' and key = 'w'));
 
--- Garde-fou : l'Opérateur peut AJOUTER des pesées mais pas modifier ni retirer celles qui existent.
+-- Garde-fou : abonnement inactif = AUCUNE ecriture (sauf admin) ; l'operateur ajoute seulement des pesees
 create or replace function public.store_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  if auth.uid() is not null and public.my_role() is distinct from 'admin' and not public.sub_ok() then
+    raise exception 'Abonnement suspendu ou expire : consultation seule.';
+  end if;
   new.updated_at := now();
   new.updated_by := auth.uid();
-  if public.my_role() = 'op' and not (new.data @> old.data) then
-    raise exception 'Un opérateur peut seulement ajouter des pesées.';
+  if tg_op = 'UPDATE' and public.my_role() = 'op' and not (new.data @> old.data) then
+    raise exception 'Un operateur peut seulement ajouter des pesees.';
   end if;
   return new;
 end $$;
-
 drop trigger if exists store_guard on public.store;
-create trigger store_guard before update on public.store
+create trigger store_guard before insert or update on public.store
   for each row execute function public.store_guard();
 
+-- 5) CHAT D'EQUIPE (prive a cette structure)
+create table if not exists public.team_chat (
+  id         bigint generated always as identity primary key,
+  uid        uuid not null default auth.uid(),
+  author     text,
+  body       text not null check (char_length(body) between 1 and 600),
+  created_at timestamptz not null default now()
+);
+create index if not exists team_chat_id on public.team_chat (id desc);
+alter table public.team_chat enable row level security;
+drop policy if exists "tc_lecture"   on public.team_chat;
+drop policy if exists "tc_ecriture"  on public.team_chat;
+drop policy if exists "tc_suppr"     on public.team_chat;
+create policy "tc_lecture" on public.team_chat for select to authenticated using (public.my_role() is not null);
+create policy "tc_ecriture" on public.team_chat for insert to authenticated
+  with check (uid = auth.uid() and public.my_role() is not null and (public.sub_ok() or public.my_role() = 'admin'));
+create policy "tc_suppr" on public.team_chat for delete to authenticated using (public.is_mgr());
+
+create or replace function public.team_chat_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.uid := auth.uid();
+  new.author := (select name from public.profiles where id = auth.uid());
+  if exists (select 1 from public.team_chat where uid = new.uid and created_at > now() - interval '2 seconds') then
+    raise exception 'Messages trop rapproches : patientez un instant.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists team_chat_guard on public.team_chat;
+create trigger team_chat_guard before insert on public.team_chat
+  for each row execute function public.team_chat_guard();
+
 -- ============================================================
--- ENSUITE : créer les comptes (Authentication > Users > Add user,
--- cocher "Auto Confirm User"), puis attribuer les rôles :
---
---   update public.profiles set role = 'op',  name = 'Nom Opérateur' where email = 'operateur@exemple.com';
---   update public.profiles set role = 'aud', name = 'Nom Auditeur'  where email = 'auditeur@exemple.com';
---
--- Le premier compte créé (le vôtre) est automatiquement Responsable.
+-- 6) PREMIERS COMPTES (a MODIFIER avant d'executer) :
+--    - le Responsable de la structure
+--    - l'administrateur NSBIO Tech (vous) : seul a piloter l'abonnement
+--    Le resultat affiche le CODE D'ACTIVATION de chacun.
+--    Ensuite chacun ouvre l'application > "Activer mon compte" > e-mail + code + mot de passe.
 -- ============================================================
+insert into public.invites (email, name, role, code) values
+  ('responsable@exemple.com', 'Responsable', 'resp',  upper(substr(md5(random()::text), 1, 8))),
+  ('admin@nsbio.exemple',     'NSBIO Tech',  'admin', upper(substr(md5(random()::text), 1, 8)))
+on conflict (email) do nothing;
+select email, role, code as "code_activation" from public.invites order by created_at;

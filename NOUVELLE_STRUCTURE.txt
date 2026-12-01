@@ -1,0 +1,32 @@
+CHECKLIST : DÉPLOYER NSBIO TECH POUR UNE NOUVELLE STRUCTURE
+(une structure = son propre projet Supabase = sa propre base, totalement séparée des autres)
+
+A. Base de données (environ 10 minutes)
+ 1. supabase.com > New project (un projet PAR structure).
+ 2. Authentication > Providers > Email : laissez « Allow new users to sign up » ACTIVÉ
+    (les inscriptions restent impossibles sans invitation + code) et DÉSACTIVEZ « Confirm email ».
+ 3. SQL Editor > New query > ouvrez supabase_setup.sql, REMPLACEZ les deux adresses e-mail de
+    la dernière section (celle du Responsable de la structure, la vôtre pour « admin »), puis Run.
+    Le résultat affiche le CODE D'ACTIVATION de chacun : notez-les.
+ 4. (Optionnel) supabase_demo.sql : accès démonstration investisseurs.
+ 5. Project Settings > API : copiez l'URL du projet et la clé « anon / public ».
+
+B. Application
+ 1. Dupliquez le dossier NSBIO_Tech_PWA (un dossier par structure).
+ 2. Ouvrez config.js : STRUCTURE (nom affiché), SB_URL, SB_KEY, CONTACT (optionnel).
+ 3. Déployez ce dossier sur son propre site Netlify (ou GitHub > Netlify).
+ 4. Pour la version fichier : même chose, mais les valeurs sont au début de NSBIO_Tech_application.html
+    (bloc <script> window.NSBIO_CONFIG = {...}).
+
+C. Premiers comptes
+ 1. Chacun ouvre l'adresse > « Première connexion ? Activer mon compte » > e-mail + code + mot de passe.
+ 2. Vous (admin) : Abonnement > durée > « Lancer le décompte » quand la structure a payé.
+    Sans cela l'application reste en consultation seule (abonnement « non activé »).
+ 3. Le Responsable de la structure invite ensuite ses utilisateurs : Paramètres > Utilisateurs.
+
+D. Chat public commun à toutes les structures (une seule fois, optionnel)
+ 1. Créez UN projet Supabase partagé, distinct de ceux des structures.
+ 2. Authentication > Providers : cochez « Allow anonymous sign-ins ».
+ 3. Exécutez supabase_community.sql dans ce projet.
+ 4. Renseignez COMMUNITY_URL et COMMUNITY_KEY dans le config.js de chaque structure.
+ Sans cela, chaque structure garde son salon d'équipe privé.
