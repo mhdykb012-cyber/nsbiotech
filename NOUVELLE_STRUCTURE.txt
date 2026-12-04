@@ -4,7 +4,7 @@ CHECKLIST : DÉPLOYER NSBIO TECH POUR UNE NOUVELLE STRUCTURE
 A. Base de données (environ 10 minutes)
  1. supabase.com > New project (un projet PAR structure).
  2. Authentication > Providers > Email : laissez « Allow new users to sign up » ACTIVÉ
-    (les inscriptions restent impossibles sans invitation + code) et DÉSACTIVEZ « Confirm email ».
+    (les inscriptions restent impossibles sans invitation + code) et DÉSACTIVEZ « Confirm email » (Authentication > Sign In / Providers, en haut de la page).
  3. SQL Editor > New query > ouvrez supabase_setup.sql, REMPLACEZ les deux adresses e-mail de
     la dernière section (celle du Responsable de la structure, la vôtre pour « admin »), puis Run.
     Le résultat affiche le CODE D'ACTIVATION de chacun : notez-les.

@@ -167,6 +167,7 @@ th{background:#f0f0f0;color:#000;border:1px solid #c8c8c8;font-weight:400;paddin
 .bub .fl{display:block;margin-top:3px;font-size:11.5px;color:var(--mu);cursor:pointer;text-decoration:underline}
 .dsep{align-self:center;font-size:11.5px;color:var(--mu);margin:4px 0}
 .cm .cp textarea{flex:1;resize:none;min-height:40px;max-height:120px;font:inherit;padding:8px}
+.bdg{background:#d32f2f;color:#fff;border-radius:10px;padding:0 6px;font-size:11px;font-weight:700;margin-left:4px;display:inline-block;line-height:16px}
 </style>
 </head><body>
 <div id="app"></div>
@@ -489,19 +490,20 @@ async function subAct(k){
  try{
   if(k=='suspend'&&PEND!=='sus'){PEND='sus';return err('Cliquez à nouveau sur « Suspendre » pour confirmer : tous les utilisateurs passeront en consultation seule et le décompte sera figé.')}
   PEND=null;
-  const m=+(($('#sm')||{}).value)||12,call=(fn,b)=>SYNC.api('rpc/'+fn,{method:'POST',body:JSON.stringify(b||{})});
+  const q=Math.floor(+(($('#sq')||{}).value)),u=($('#su')||{}).value||'mois',call=(fn,b)=>SYNC.api('rpc/'+fn,{method:'POST',body:JSON.stringify(b||{})});
+  if((k=='start'||k=='renew')&&!(q>=1))return err('Indiquez une durée d’au moins 1.');
   let ok='';
-  if(k=='start'){await call('sub_start',{k:m});ok='Décompte lancé ✓'}
-  else if(k=='renew'){await call('sub_renew',{k:m});ok='Abonnement renouvelé ✓'}
+  if(k=='start'){await call('sub_start_for',{qty:q,unit:u});ok='Décompte lancé ✓'}
+  else if(k=='renew'){await call('sub_renew_for',{qty:q,unit:u});ok='Abonnement renouvelé ✓'}
   else if(k=='suspend'){await call('sub_suspend');ok='Abonnement suspendu : consultation seule pour tous les utilisateurs.'}
   else if(k=='resume'){await call('sub_resume');ok='Abonnement repris : le décompte repart.'}
   else if(k=='set'){const a=$('#sa').value,b=$('#sb').value;if(!a||!b)return err('Indiquez la date de début et la date de fin.');
    const A=new Date(a+'T00:00:00'),B=new Date(b+'T23:59:59');if(!(B>A))return err('La date de fin doit être après la date de début.');
    await call('sub_set',{a:A.toISOString(),b:B.toISOString()});ok='Période enregistrée ✓'}
   SUBLOG=null;await subLoad();MSG=ok;render()
- }catch(e){err('Action impossible : '+e.message+(/function|schema cache|404/i.test(e.message)?' (le script supabase_setup.sql v9 a-t-il été exécuté ?)':''))}}
+ }catch(e){err('Action impossible : '+e.message+(/function|schema cache|404/i.test(e.message)?' (exécutez supabase_update_v9_1.sql dans Supabase).':''))}}
 async function subLogLoad(){if(SLBUSY)return;SLBUSY=true;try{SUBLOG=await SYNC.api('sub_log?select=at,action,detail&order=id.desc&limit=12')}catch(e){SUBLOG=[]}SLBUSY=false;if(V=='sub')render()}
-const SLN={start:'Décompte lancé',renew:'Renouvellement',suspend:'Suspension',resume:'Reprise',set:'Période définie'};
+const SLN={start:'Décompte lancé',renew:'Renouvellement',suspend:'Suspension',resume:'Reprise',set:'Période définie',password:'Mot de passe réinitialisé',delete:'Utilisateur supprimé'};
 function subTick(){const i=subInfo(),b=$('#subbox');
  if(b){b.className='card sub '+i.col;const set=(k,v)=>{const e=$('#'+k);if(e&&e.textContent!==String(v))e.textContent=v};
   set('sd',i.d);set('sh',p2(i.h));set('sm2',p2(i.m));set('ss',p2(i.s));set('spc',i.pr+' %');set('slb',subLbl(i));const bar=$('#sbar');if(bar)bar.style.width=i.pr+'%'}
@@ -511,15 +513,15 @@ function subTick(){const i=subInfo(),b=$('#subbox');
  const key=i.st+(i.exp?'x':i.col);const ch=window._sk!==undefined&&window._sk!==key;window._sk=key;if(ch&&U)render()}
 function vSubAdmin(i){
  const dv=t=>new Date(t).toISOString().slice(0,10),L=SUBLOG,st=i.st,go_=st=='pending'||i.exp;
- const sel=`<select id="sm">${MOIS.map(m=>`<option value="${m[0]}" ${m[0]=='12'?'selected':''}>${m[1]}</option>`).join('')}</select>`;
+ const sel=`<div class="row"><div><label>Durée</label><input type="number" id="sq" min="1" value="12" inputmode="numeric"></div><div><label>Unité</label><select id="su"><option value="minute">minute(s)</option><option value="heure">heure(s)</option><option value="jour">jour(s)</option><option value="semaine">semaine(s)</option><option value="mois" selected>mois</option></select></div></div>`;
  const log=L===null?'<p class="mu">Chargement de l’historique…</p>':L.length?`<div class="tw"><table><tr><th>Date</th><th>Action</th><th>Détail</th></tr>${L.map(x=>`<tr><td>${dt(x.at)}</td><td>${esc(SLN[x.action]||x.action)}</td><td>${esc(x.detail||'')}</td></tr>`).join('')}</table></div>`:'<p class="mu">Aucune action enregistrée.</p>';
  return `<div class="card"><h2>Gestion de l’abonnement (administrateur NSBIO Tech)</h2>
  <p class="mu">Seul votre compte administrateur voit ce bloc. Les règles sont appliquées par le serveur : un abonnement non actif, suspendu ou expiré bloque toute écriture, même si l’interface est contournée.</p>
- <div class="row"><div><label>Durée</label>${sel}</div></div>
+ ${sel}
  <button class="b" onclick="subAct('start')">${go_?'Lancer le décompte':'Relancer à zéro (nouvelle période)'}</button>
  ${st=='pending'?'':`<button class="b s" onclick="subAct('renew')">Renouveler (ajouter cette durée)</button>`}
  ${st=='active'?`<button class="b d" onclick="subAct('suspend')">Suspendre</button>`:st=='suspended'?`<button class="b" onclick="subAct('resume')">Reprendre le décompte</button>`:''}
- <p class="mu">« Lancer le décompte » démarre un nouvel abonnement à partir de maintenant. « Suspendre » fige le temps restant et met tous les utilisateurs en consultation seule (anciens travaux visibles, aucun ajout) ; « Reprendre » relance le décompte là où il s’était arrêté.</p>
+ <p class="mu">« Lancer le décompte » démarre un nouvel abonnement à partir de maintenant, pour la durée de votre choix (même 1 minute, pour un test). « Suspendre » fige le temps restant et met tous les utilisateurs en consultation seule (anciens travaux visibles, aucun ajout) ; « Reprendre » relance le décompte là où il s’était arrêté.</p>
  <h2>Définir une période exacte</h2><div class="row"><div><label>Début</label><input type="date" id="sa" value="${dv(Date.now())}"></div><div><label>Fin</label><input type="date" id="sb" value="${dv(Date.now()+365*864e5)}"></div></div><button class="b s" onclick="subAct('set')">Enregistrer la période</button>
  <h2>Historique</h2>${log}</div>`}
 function vSub(){const i=subInfo(),S_=srv(),ADM=!!(U&&U.adm),dv=t=>new Date(t).toISOString().slice(0,10);
@@ -565,7 +567,7 @@ async function chLoad(){
  try{let rows;
   if(R.be=='team')rows=await SYNC.api('team_chat?select=id,uid,author,body,created_at&order=id.desc&limit=80');
   else rows=await comApi('messages?select=id,uid,author,org,body,created_at&room=eq.'+R.room+'&order=id.desc&limit=80');
-  if(chRoom().id==R.id){CH.m=(rows||[]).reverse();CH.err=CH.err&&/^Merci/.test(CH.err)?CH.err:'';CH.loaded=R.id}
+  if(chRoom().id==R.id){CH.m=(rows||[]).reverse();CH.err=CH.err&&/^Merci/.test(CH.err)?CH.err:'';CH.loaded=R.id;chSeen(R.id)}
  }catch(e){CH.err=e.message;CH.loaded=R.id}
  CH.busy=false;chDraw();if(CH.again){CH.again=false;chLoad()}}
 function chHtml(R,me){
@@ -594,15 +596,63 @@ function vChat(){
  const L=chRooms(),head=`<h1>Communauté</h1><p class="mu">Espace d’échange entre les utilisateurs de NSBIO Tech</p>`;
  if(!L.length)return head+`<div class="msg">${DEMO.tok?'Le chat n’est pas disponible en mode démonstration.':'Le chat nécessite la version en ligne (comptes utilisateurs). Cette installation fonctionne en mode local.'}</div>`;
  const R=chRoom();CH.room=R.id;
- const grp=(t,a)=>a.length?`<b>${t}</b>`+a.map(x=>`<div class="${x.id==R.id?'on':''}" onclick="chPick('${x.id}')"># ${esc(x.name)}${x.pub?'':' 🔒'}</div>`).join(''):'';
+ const grp=(t,a)=>a.length?`<b>${t}</b>`+a.map(x=>`<div class="${x.id==R.id?'on':''}" onclick="chPick('${x.id}')"># ${esc(x.name)}${x.pub?'':' 🔒'}${(x.id!=R.id&&UNR[x.id])?' <span class="bdg">'+UNR[x.id]+'</span>':''}</div>`).join(''):'';
  return head+(U.adm&&!COM_ON?'<div class="msg">Salons publics non activés sur cette installation (COMMUNITY_URL / COMMUNITY_KEY vides dans config.js). Seul le salon d’équipe est disponible.</div>':'')+
  `<div class="cm"><div class="ch">${grp('Équipe',L.filter(x=>!x.pub))}${grp('Salons publics',L.filter(x=>x.pub))}</div>
- <div class="ms"><div class="rh"><b># ${esc(R.name)}</b><span class="mu">${R.pub?'Public : visible par les utilisateurs de toutes les structures NSBIO Tech. N’y partagez aucune donnée confidentielle.':'Privé : visible uniquement par les utilisateurs de '+esc(STRUCT||'cette structure')+'.'}</span></div>
+ <div class="ms"><div class="rh"><button class="b s" style="float:right;margin:0;font-size:12.5px" onclick="chAlertToggle()">${ALERT_ON()?'🔔 Alertes activées':'🔕 Alertes désactivées'}</button><b># ${esc(R.name)}</b><span class="mu">${R.pub?'Public : visible par les utilisateurs de toutes les structures NSBIO Tech. N’y partagez aucune donnée confidentielle.':'Privé : visible uniquement par les utilisateurs de '+esc(STRUCT||'cette structure')+'.'}</span></div>
  <div class="lst" id="cmsgs"></div><div id="cerr" class="mu" style="padding:0 12px"></div>
  <div class="cp"><textarea id="cin" rows="1" maxlength="600" placeholder="Écrire un message… (Entrée pour envoyer)" aria-label="Message" onkeydown="if(event.key=='Enter'&&!event.shiftKey){event.preventDefault();chSend()}"></textarea><button class="b" style="margin:0" onclick="chSend()">Envoyer</button></div></div></div>`}
 setInterval(()=>{if(V=='chat'&&U&&!document.hidden&&!RO()&&chRoom())chLoad()},6000);
+/* ===== Alertes du chat (pastille, titre, bip, notification du navigateur) ===== */
+let SEEN={},UNR={},NOTI={},CHPE=0;try{SEEN=JSON.parse(localStorage.getItem('nsbio_seen'))||{}}catch(e){}
+const BASE_TITLE=document.title;
+const ALERT_ON=()=>localStorage.getItem('nsbio_alert')!=='0';
+const unrTotal=()=>Object.values(UNR).reduce((a,b)=>a+b,0);
+const chBdg=()=>{const t=unrTotal();return t?` <span class="bdg">${t>99?'99+':t}</span>`:''};
+function chBadge(){const t=unrTotal();document.title=(t?'('+t+') ':'')+BASE_TITLE;
+ const b=document.querySelector(".nb button[onclick=\"nv('chat')\"]");if(b)b.innerHTML='Communauté'+chBdg()}
+function chSeen(id){const m=CH.m.reduce((a,x)=>Math.max(a,+x.id),0);if(m>(SEEN[id]||0)){SEEN[id]=m;try{localStorage.setItem('nsbio_seen',JSON.stringify(SEEN))}catch(e){}}if(UNR[id]){UNR[id]=0;chBadge()}}
+function beep(){try{const a=new(window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.connect(g);g.connect(a.destination);o.frequency.value=880;g.gain.value=.08;o.start();setTimeout(()=>{try{o.stop();a.close()}catch(e){}},180)}catch(e){}}
+function chNotify(t,b){try{if('Notification' in window&&Notification.permission=='granted'){const n=new Notification(t,{body:b,tag:'nsbio-chat'});n.onclick=()=>{try{window.focus();go('chat');n.close()}catch(e){}}}}catch(e){}}
+function chAlertToggle(){const on=!ALERT_ON();localStorage.setItem('nsbio_alert',on?'1':'0');
+ if(on&&'Notification' in window&&Notification.permission=='default'){try{Notification.requestPermission()}catch(e){}}
+ render()}
+async function chPoll(){
+ if(!U||RO()||DEMO.tok)return;const L=chRooms();if(!L.length)return;
+ const found={},me={t:U.id};
+ try{if(L.some(x=>x.be=='team')){const r=await SYNC.api('team_chat?select=id,uid,author,body&order=id.desc&limit=40');(r||[]).forEach(m=>(found.t=found.t||[]).push(m))}}catch(e){}
+ if(COM_ON&&Date.now()>CHPE){try{const r=await comApi('messages?select=id,uid,author,room,body&order=id.desc&limit=80');(r||[]).forEach(m=>{const k='c'+m.room;(found[k]=found[k]||[]).push(m)});COMA&&COMA.uid&&COMR.forEach(([k])=>me['c'+k]=COMA.uid)}catch(e){CHPE=Date.now()+300000}}
+ let fresh=null;
+ L.forEach(R=>{const ms=found[R.id];if(!ms)return;const mx=ms.reduce((a,x)=>Math.max(a,+x.id),0);
+  if(SEEN[R.id]===undefined){SEEN[R.id]=mx;return}
+  if(V=='chat'&&chRoom()&&chRoom().id==R.id&&!document.hidden){if(mx>SEEN[R.id])SEEN[R.id]=mx;UNR[R.id]=0;return}
+  const nw=ms.filter(m=>+m.id>SEEN[R.id]&&m.uid!=me[R.id]);UNR[R.id]=nw.length;
+  if(nw.length){const top=nw.reduce((a,x)=>+x.id>+a.id?x:a,nw[0]);if(+top.id>(NOTI[R.id]||0)){NOTI[R.id]=+top.id;fresh={R,top}}}});
+ try{localStorage.setItem('nsbio_seen',JSON.stringify(SEEN))}catch(e){}
+ chBadge();
+ if(fresh&&ALERT_ON()){beep();if(document.hidden||V!='chat')chNotify('NSBIO Tech – '+(fresh.R.pub?'#':'')+fresh.R.name,(fresh.top.author||'')+' : '+String(fresh.top.body||'').slice(0,90))}}
+setInterval(chPoll,15000);setTimeout(chPoll,4000);
+
 
 /* ===== Utilisateurs de la structure : invitations + gestion (Responsable) ===== */
+/* ===== Administrateur : mot de passe et suppression d'utilisateur ===== */
+let PWR=null,PWDONE=null,DELU=null;
+function genPw(){const a=new Uint8Array(10);crypto.getRandomValues(a);return [...a].map(x=>'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'[x%54]).join('')}
+function usrPw(id){const p=((USR&&USR.p)||[]).find(x=>x.id==id);if(!p)return;PWR={id,name:p.name||p.email,email:p.email,pw:genPw()};PWDONE=null;DELU=null;render()}
+async function usrPwGo(){if(!PWR||!U||!U.adm)return;const pw=($('#npw').value||'').trim();
+ if(pw.length<8)return err('Le mot de passe doit contenir au moins 8 caractères.');
+ try{await SYNC.api('rpc/admin_set_password',{method:'POST',body:JSON.stringify({uid:PWR.id,pw})});
+  PWDONE={name:PWR.name,email:PWR.email,pw};PWR=null;SUBLOG=null;MSG='Mot de passe modifié ✓';render()}
+ catch(e){err('Action impossible : '+e.message+(/function|schema cache|404/i.test(e.message)?' (exécutez supabase_update_v9_1.sql dans Supabase).':''))}}
+async function usrDel(id){if(!U||!U.adm)return;
+ if(DELU!==id){DELU=id;PWR=null;PWDONE=null;return render()}
+ try{await SYNC.api('rpc/admin_delete_user',{method:'POST',body:JSON.stringify({uid:id})});DELU=null;USR=null;INV=null;SUBLOG=null;MSG='Utilisateur supprimé ✓ (ses travaux restent dans la base).';render()}
+ catch(e){DELU=null;err('Suppression impossible : '+e.message+(/function|schema cache|404/i.test(e.message)?' (exécutez supabase_update_v9_1.sql dans Supabase).':''))}}
+function pwBlocks(){let h='';
+ if(PWR)h+=`<div class="msg"><b>Nouveau mot de passe pour ${esc(PWR.name)}</b><br><input id="npw" value="${esc(PWR.pw)}" autocomplete="off" style="max-width:260px"> <button class="b" style="margin:0" onclick="usrPwGo()">Appliquer</button> <button class="b s" style="margin:0" onclick="PWR=null;render()">Annuler</button><br><span class="mu">8 caractères minimum. La personne est déconnectée de ses appareils et se reconnecte avec ce mot de passe.</span></div>`;
+ if(PWDONE)h+=`<div class="msg"><b>Mot de passe modifié.</b> Envoyez ce message à la personne :<br><textarea readonly rows="3" style="width:100%" onclick="this.select()">${esc('Bonjour, votre mot de passe NSBIO Tech a été réinitialisé. Connectez-vous avec l’adresse '+PWDONE.email+' et le mot de passe : '+PWDONE.pw)}</textarea></div>`;
+ return h}
+
 let USR=null,USRBUSY=false,INV=null;
 async function usrLoad(){if(USRBUSY)return;USRBUSY=true;let e='';
  try{const[p,i]=await Promise.all([SYNC.api('profiles?select=id,email,name,role,active,created_at&order=created_at.asc'),SYNC.api('invites?select=email,name,role,code,created_at&order=created_at.desc')]);USR={p:p||[],i:i||[]}}
@@ -614,12 +664,13 @@ function vUsers(){
  if(!SYNC.on||!U||U.r!='resp'||DEMO.tok||RO())return '';
  const P=(USR&&USR.p)||[],I=(USR&&USR.i)||[],roles=['resp','op','aud'].concat(U.adm?['admin']:[]);
  const rows=P.map(p=>{const lock=p.id==U.id||(p.role=='admin'&&!U.adm);
-  return `<tr><td>${esc(p.name||'—')}<br><span class="mu">${esc(p.email||'')}</span></td><td>${lock?esc(ROLEN[p.role]||p.role):`<select onchange="usrRole('${esc(p.id)}',this.value)">${roles.map(r=>`<option value="${r}" ${r==p.role?'selected':''}>${ROLEN[r]}</option>`).join('')}</select>`}</td><td><span class="tag ${p.active?'ok':'w'}">${p.active?'Actif':'Désactivé'}</span></td><td>${lock?'':`<button class="b s" onclick="usrActive('${esc(p.id)}',${!p.active})">${p.active?'Désactiver':'Réactiver'}</button>`}</td></tr>`}).join('');
+  return `<tr><td>${esc(p.name||'—')}<br><span class="mu">${esc(p.email||'')}</span></td><td>${lock?esc(ROLEN[p.role]||p.role):`<select onchange="usrRole('${esc(p.id)}',this.value)">${roles.map(r=>`<option value="${r}" ${r==p.role?'selected':''}>${ROLEN[r]}</option>`).join('')}</select>`}</td><td><span class="tag ${p.active?'ok':'w'}">${p.active?'Actif':'Désactivé'}</span></td><td>${lock?'':`<button class="b s" onclick="usrActive('${esc(p.id)}',${!p.active})">${p.active?'Désactiver':'Réactiver'}</button>`}${(U.adm&&p.id!=U.id)?` <button class="b s" onclick="usrPw('${esc(p.id)}')">Mot de passe</button> <button class="b d" onclick="usrDel('${esc(p.id)}')">${DELU==p.id?'Confirmer la suppression':'Supprimer'}</button>`:''}</td></tr>`}).join('');
  const inv=I.map((x,k)=>`<tr><td>${esc(x.email)}</td><td>${esc(ROLEN[x.role]||x.role)}</td><td><b>${esc(x.code)}</b></td><td><button class="b s" onclick="usrDelInv(${k})">Supprimer</button></td></tr>`).join('');
  const url=/^https?:$/.test(location.protocol)?location.href.split('#')[0].split('?')[0]:'',
-  msg=INV?`Bonjour, votre compte NSBIO Tech${STRUCT?' ('+STRUCT+')':''} est prêt. Ouvrez ${url||'l’application'}, choisissez « Première connexion ? Activer mon compte » puis saisissez l’adresse ${INV.email} et le code d’activation ${INV.code}. Vous choisirez ensuite votre mot de passe.`:'';
+  msg=INV?`Bonjour, votre compte NSBIO Tech${STRUCT?' ('+STRUCT+')':''} est prêt. Ouvrez ${url||'l’application'}, choisissez « Première connexion ? Activer mon compte » puis saisissez l’adresse ${INV.email} et le code d’activation suivant (sans point ni espace) : ${INV.code}\nVous choisirez ensuite votre mot de passe.`:'';
  return `<div class="card"><h2 style="margin-top:0">Utilisateurs de ${esc(STRUCT||'cette structure')}</h2><p class="mu">Invitez une personne : elle reçoit un code et crée elle-même son mot de passe. Un compte désactivé ne peut plus se connecter ; ses travaux restent conservés.</p>
  ${USR===null?'<p class="mu">Chargement…</p>':`<div class="tw"><table><tr><th>Utilisateur</th><th>Profil</th><th>État</th><th></th></tr>${rows||'<tr><td colspan="4">Aucun utilisateur.</td></tr>'}</table></div>`}
+ ${pwBlocks()}
  ${INV?`<div class="msg"><b>Invitation créée.</b> Envoyez ce message à la personne (WhatsApp, SMS…) :<br><textarea readonly rows="4" style="width:100%" onclick="this.select()">${esc(msg)}</textarea></div>`:''}
  <h2>Inviter un utilisateur</h2><div class="row"><div><label>Adresse e-mail</label><input id="ie" type="email" autocapitalize="none" placeholder="prenom@exemple.com"></div><div><label>Nom affiché</label><input id="in_" placeholder="Ex. Marie Ngo"></div><div><label>Profil</label><select id="ir"><option value="op">Opérateur (ajoute des pesées)</option><option value="aud">Auditeur (lecture seule)</option><option value="resp">Responsable (tous les droits)</option>${U.adm?'<option value="admin">Administrateur NSBIO Tech</option>':''}</select></div></div><button class="b" onclick="usrInvite()">Créer l’invitation</button>
  ${I.length?`<h2>Invitations en attente</h2><div class="tw"><table><tr><th>E-mail</th><th>Profil</th><th>Code</th><th></th></tr>${inv}</table></div>`:''}</div>`}
@@ -643,7 +694,7 @@ function LOGINBOX(){
  if(!SYNC.on)return `<div class="demo">Choisissez votre profil pour accéder à l’application.</div><label>Profil (le Responsable peut créer et modifier ; les autres profils consultent ou pèsent)</label><select id="u">${USERS.map((u,i)=>`<option value="${i}">${u.n}</option>`).join('')}</select><button class="b" onclick="login()">Se connecter</button>`;
  if(ACT)return `<div class="demo">Première connexion : saisissez l’adresse e-mail et le code d’activation remis par votre Responsable, puis choisissez votre mot de passe.</div><label>Adresse e-mail</label><input id="em" type="email" autocomplete="username" autocapitalize="none"><label>Code d’activation</label><input id="ac" autocomplete="off" autocapitalize="characters"><label>Mot de passe (8 caractères minimum)</label><input id="pw" type="password" autocomplete="new-password"><label>Confirmer le mot de passe</label><input id="pw2" type="password" autocomplete="new-password" onkeydown="if(event.key=='Enter')doActivate()"><button class="b" onclick="doActivate()">Activer mon compte</button><button class="b s" onclick="ACT=0;SYNC.err='';render()">Retour à la connexion</button><p id="lerr" class="mu" style="color:#b3261e">${esc(SYNC.err||'')}</p>`;
  return `<div class="demo">Connectez-vous avec votre compte NSBIO Tech.</div><label>Adresse e-mail</label><input id="em" type="email" autocomplete="username" autocapitalize="none"><label>Mot de passe</label><input id="pw" type="password" autocomplete="current-password" onkeydown="if(event.key=='Enter')doLogin()"><button class="b" onclick="doLogin()">Se connecter</button><button class="b s" onclick="ACT=1;SYNC.err='';render()">Première connexion ? Activer mon compte</button><p id="lerr" class="mu" style="color:#b3261e">${esc(SYNC.err||'')}</p>`}
-async function doActivate(){const e=($('#em').value||'').trim().toLowerCase(),c=($('#ac').value||'').trim(),a=$('#pw').value||'',b=$('#pw2').value||'',m=$('#lerr');
+async function doActivate(){const e=($('#em').value||'').trim().toLowerCase(),c=($('#ac').value||'').replace(/[^A-Za-z0-9]/g,''),a=$('#pw').value||'',b=$('#pw2').value||'',m=$('#lerr');
  if(!e||!c){m.textContent='Saisissez l’adresse e-mail et le code d’activation.';return}
  if(a.length<8){m.textContent='Le mot de passe doit contenir au moins 8 caractères.';return}
  if(a!==b){m.textContent='Les deux mots de passe ne sont pas identiques.';return}
@@ -725,7 +776,7 @@ function render(keep){
  const act=V=='dash'?'dash':V=='lots'?(F.st=='En cours'?'prod':'lots'):V=='lot'||V=='new'?'lots':V=='rep'?'rep':V;
  const body={dash:vDash,lots:vLots,new:vNew,lot:vLot,rep:vRep,set:vSet,help:vHelp,rx:vRx,ai:vAI,sub:vSub,chat:vChat}[V](),al=S.lots.filter(l=>!l.cl&&!l.an).filter(l=>{const c=calc(l);return c.n>0&&c.miss.length}).length;
  a.innerHTML=`<div class="win"><div class="tb"><img src="${LOGO}" alt=""><span>NSBIO Tech – Suivi et optimisation des procédés de transformation${STRUCT?' · '+esc(STRUCT):''}</span></div>
- <div class="mb">${MENU()}</div><div class="nb">${NAV.filter(navOk).map(n=>`<button class="${act==n[0]?'on':''}" onclick="nv('${n[0]}')">${n[1]}</button>`).join('')}</div>
+ <div class="mb">${MENU()}</div><div class="nb">${NAV.filter(navOk).map(n=>`<button class="${act==n[0]?'on':''}" onclick="nv('${n[0]}')">${n[1]}${n[0]=='chat'?chBdg():''}</button>`).join('')}</div>
  <div class="pane"><main><div class="demo">${DEMO.tok?demoBanner():SYNC.on?'Données synchronisées en ligne : elles sont partagées entre les utilisateurs autorisés.':'Vos données sont enregistrées sur cet appareil, dans ce navigateur : elles ne sont pas partagées avec d’autres appareils.'}</div>${subBanner()}${MSG&&V!='lot'&&V!='rep'?`<div class="msg">${esc(MSG)}</div>`:''}${hero(body)}</main></div>
  <div class="st"><span>Utilisateur : ${esc(U.n)} (${U.adm?'Administrateur NSBIO Tech':ROLE[U.r]})</span><span>Lots : ${S.lots.length}</span>${SYNC.on?`<span id="syncst">${esc(SYNC.msg)}</span>`:''}<span id="subst"></span><span id="bst">Balance : ${SERON?'série connectée':BT.on?'Bluetooth en écoute':'non connectée'}${BT.last?' · dernier poids '+num(BT.last.kg)+' kg':''}</span><span>Coûts provisoires : ${al}</span><span class="sp"></span><span id="clk">${nowS()}</span></div></div>`;
  if(V=='rx')drawQR();
@@ -813,19 +864,11 @@ const SYNC=(()=>{
   U={n:pr[0].name||'Utilisateur',r:pr[0].role=='admin'?'resp':pr[0].role,adm:pr[0].role=='admin',id:auth.uid};cacheProf();
   await subLoad();await pull();go('dash');route()}
   async function activate(email,code,pw){
-   let ok;
-   try{const r=await ft(SB_URL+'/rest/v1/rpc/invite_check',{method:'POST',headers:hd(),body:JSON.stringify({p_email:email,p_code:code})});
-    if(!r.ok)throw new Error('x');ok=await r.json()}
-   catch(e){if(e&&/connexion|lente/i.test(e.message))throw e;throw new Error('Base non mise à jour : exécutez supabase_setup.sql (v9) dans Supabase.')}
-   if(ok!==true)throw new Error('Adresse non invitée ou code incorrect.');
-   const r=await ft(SB_URL+'/auth/v1/signup',{method:'POST',headers:hd(),body:JSON.stringify({email,password:pw,data:{code}})});
-   const j=await r.json().catch(()=>({}));
-   if(!r.ok)throw new Error(/already|registered/i.test(j.msg||j.message||'')?'Un compte existe déjà pour cette adresse : connectez-vous.':(j.msg||j.error_description||j.message||'Création du compte impossible.'));
-   if(!j.access_token)return 'confirm';
-   keep(j);
-   try{const old=localStorage.getItem('nsbio_uid');if(old&&old!=auth.uid){S.lots=[];S.w=[];S.c=[];S.seq={}}}catch(e){}
-   try{await start()}catch(e){dropSession();throw e}
-   return 'ok'}
+   let r;
+   r=await ft(SB_URL+'/rest/v1/rpc/activate_account',{method:'POST',headers:hd(),body:JSON.stringify({p_email:email,p_code:code,p_password:pw})});
+   if(!r.ok){const j=await r.json().catch(()=>({}));const m=String(j.message||'');
+    throw new Error(/function|schema cache/i.test(m)?'Base non mise à jour : exécutez supabase_activation_sans_email.sql dans Supabase.':(m||'Création du compte impossible.'))}
+   await api2.login(email,pw);return 'ok'}
   const api2={on,msg:'',api,push,pull,activate,
   async login(email,pw){keep(await tokenReq('password',{email,password:pw}));
    try{const old=localStorage.getItem('nsbio_uid');if(old&&old!=auth.uid){S.lots=[];S.w=[];S.c=[];S.seq={}}}catch(e){}

@@ -1,3 +1,11 @@
+VERSION 9.1 - OUTILS ADMINISTRATEUR ET ALERTES DU CHAT
+(Base déjà en service : exécutez supabase_update_v9_1.sql dans Supabase > SQL Editor. Nouvelle structure : supabase_setup.sql l'inclut déjà.)
+- Durée d'abonnement libre : l'administrateur choisit un nombre et une unité (minute, heure, jour, semaine, mois), même 1 minute pour tester. À l'échéance, les utilisateurs passent en consultation seule.
+- Mot de passe : l'administrateur réinitialise le mot de passe d'un utilisateur (Paramètres > Utilisateurs > Mot de passe) et envoie le message prêt à l'emploi. La personne est déconnectée de ses appareils.
+- Suppression : l'administrateur supprime un utilisateur (confirmation en deux clics). Ses lots et pesées restent dans la base. Pour seulement bloquer l'accès, utilisez Désactiver.
+- Alertes du chat : pastille rouge sur l'onglet Communauté et sur chaque salon, compteur dans le titre de l'onglet du navigateur, petit bip et notification du navigateur (bouton « Alertes » du chat). Les alertes fonctionnent quand l'application est ouverte, même en arrière-plan ; application fermée, aucune alerte n'est possible sans service de notifications push.
+- Les e-mails de confirmation ne sont plus nécessaires : désactivez « Confirm email » dans Supabase (Authentication > Sign In / Providers > Confirm email).
+
 VERSION 9 - UNE BASE PAR STRUCTURE, ABONNEMENT PILOTÉ PAR NSBIO TECH, CHAT FINALISÉ
 (Pour une base déjà en service : réexécutez supabase_setup.sql, il met à jour sans rien effacer. Voir NOUVELLE_STRUCTURE.txt pour un nouveau déploiement.)
 
